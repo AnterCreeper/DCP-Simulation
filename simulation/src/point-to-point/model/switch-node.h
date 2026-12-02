@@ -11,6 +11,8 @@ namespace ns3 {
 
 class Packet;
 
+extern uint64_t g_dcpTrimCount;
+
 class SwitchNode : public Node{
 	static const uint32_t pCnt = 257;	// Number of ports used
 	static const uint32_t qCnt = 8;	// Number of queues/priorities used

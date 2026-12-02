@@ -17,6 +17,7 @@
 #include <cmath>
 #include <random>
 namespace ns3 {
+uint64_t g_dcpTrimCount = 0;
 
 uint32_t SwitchNode::rps_seed = 42;
 TypeId SwitchNode::GetTypeId (void)
@@ -220,6 +221,7 @@ void SwitchNode::SendToDev(Ptr<Packet>p, CustomHeader &ch){
 }
 
 Ptr<Packet> SwitchNode::headerTrim(CustomHeader &ch) {
+	g_dcpTrimCount++;
 	qbbHeader seqh;
 	seqh.SetSeq(ch.udp.seq);
 	seqh.SetPG(0);

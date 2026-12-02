@@ -40,10 +40,12 @@ public:
 	void ConfigHdrm(uint32_t port, uint32_t size);
 	void ConfigNPort(uint32_t n_port);
 	void ConfigBufferSize(uint32_t size);
+	void ConfigEgressBuffer(uint32_t port, uint32_t size);
 
 	// config
 	uint32_t node_id;
 	uint32_t buffer_size;
+	uint32_t egress_limit[pCnt];
 	uint32_t pfc_a_shift[pCnt];
 	uint32_t reserve;
 	uint32_t headroom[pCnt];

@@ -36,9 +36,21 @@
 #include <ns3/rdma-driver.h>
 #include <ns3/switch-node.h>
 #include <ns3/sim-setting.h>
+#include <execinfo.h>
+#include <csignal>
+#include <unistd.h>
 
 using namespace ns3;
 using namespace std;
+
+static void CrashHandler(int sig, siginfo_t *info, void *) {
+    void *bt[64];
+    int n = backtrace(bt, 64);
+    std::fprintf(stderr, "CRASH sig=%d addr=%p\n", sig, info ? info->si_addr : nullptr);
+    backtrace_symbols_fd(bt, n, STDERR_FILENO);
+    _Exit(128 + sig);
+}
+
 
 NS_LOG_COMPONENT_DEFINE("GENERIC_SIMULATION");
 
@@ -83,6 +95,7 @@ uint32_t enable_trace = 1;
 double retran_timeout = 0.008; // s 
 
 uint32_t buffer_size = 16;
+uint32_t egress_buffer_kb = 1024;
 
 
 unordered_map<uint64_t, uint32_t> rate2kmax, rate2kmin;
@@ -297,6 +310,14 @@ uint64_t get_nic_rate(NodeContainer &n){
 
 int main(int argc, char *argv[])
 {
+    struct sigaction sa{};
+    sa.sa_sigaction = CrashHandler;
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGILL, &sa, nullptr);
+    sigaction(SIGSEGV, &sa, nullptr);
+    sigaction(SIGABRT, &sa, nullptr);
+
 	clock_t begint, endt;
 	begint = clock();
 #ifndef PGO_TRAINING
@@ -623,6 +644,9 @@ int main(int argc, char *argv[])
 			}else if (key.compare("BUFFER_SIZE") == 0){
 				conf >> buffer_size;
 				std::cout << "BUFFER_SIZE\t\t\t\t" << buffer_size << '\n';
+			}else if (key.compare("EGRESS_BUFFER_KB") == 0){
+				conf >> egress_buffer_kb;
+				std::cout << "EGRESS_BUFFER_KB\t\t" << egress_buffer_kb << '\n';
 			}else if (key.compare("MULTI_RATE") == 0){
 				int v;
 				conf >> v;
@@ -823,6 +847,7 @@ int main(int argc, char *argv[])
 				NS_ASSERT_MSG(rate2kmax.find(rate) != rate2kmax.end(), "must set kmax for each link speed");
 				NS_ASSERT_MSG(rate2pmax.find(rate) != rate2pmax.end(), "must set pmax for each link speed");
 				sw->m_mmu->ConfigEcn(j, rate2kmin[rate], rate2kmax[rate], rate2pmax[rate]);
+				sw->m_mmu->ConfigEgressBuffer(j, egress_buffer_kb * 1024);
 				// set pfc
 				uint64_t delay = DynamicCast<QbbChannel>(dev->GetChannel())->GetDelay().GetTimeStep();
 				uint32_t headroom = rate * delay / 8 / 1000000000 * 3;
@@ -1006,6 +1031,14 @@ int main(int argc, char *argv[])
 	NS_LOG_INFO("Run Simulation.");
 	Simulator::Stop(Seconds(simulator_stop_time));
 	Simulator::Run();
+	for (uint32_t i = 0; i < n.GetN(); i++) {
+		if (n.Get(i)->GetNodeType() != 0)
+			continue;
+		Ptr<RdmaDriver> rd = n.Get(i)->GetObject<RdmaDriver>();
+		if (rd && rd->m_rdma)
+			rd->m_rdma->DumpUnfinishedQps();
+	}
+	std::printf("TRIM_COUNT %llu\n", (unsigned long long)g_dcpTrimCount);
 	Simulator::Destroy();
 	NS_LOG_INFO("Done.");
 	if (enable_trace && trace_output != NULL)
