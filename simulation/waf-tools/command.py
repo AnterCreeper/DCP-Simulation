@@ -86,11 +86,11 @@ class command_task(Task.Task):
 					cmd.stdout = self._subst_arg(cmd.stdout, 'out', namespace)
 				if isinstance(cmd.stderr, basestring):
 					cmd.stderr = self._subst_arg(cmd.stderr, 'out', namespace)
-				for argI in xrange(len(cmd.argv)):
+				for argI in range(len(cmd.argv)):
 					cmd.argv[argI] = self._subst_arg(cmd.argv[argI], None, namespace)
 				if cmd.env_vars is not None:
 					env_vars = dict()
-					for name, value in cmd.env_vars.iteritems():
+					for name, value in cmd.env_vars.items():
 						env_vars[name] = self._subst_arg(value, None, namespace)
 					cmd.env_vars = env_vars
 			elif isinstance(cmd, shellcmd.Chdir):
