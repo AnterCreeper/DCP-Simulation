@@ -1,3 +1,9 @@
+> **Research fork.** This fork repairs the released simulator so it can be
+> used for fair comparison (loss-recovery deadlock fix, build fixes,
+> experiment harness) **without changing the DCP design** — see
+> [PATCHES.md](PATCHES.md) for what was broken, what we fixed, and what we
+> deliberately left alone.
+
 # DCP simulation
 This repository contains the simulator for DCP:
 
