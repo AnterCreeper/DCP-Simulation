@@ -375,6 +375,11 @@ int main(int argc, char *argv[])
 					std::cout << "Random Packet Spray\n";
 				else
 					std::cout << "Unknown\n";
+			} else if (key.compare("TRIM_ENABLE") == 0) {
+				uint32_t v;
+				conf >> v;
+				SwitchNode::trimEnable = (v != 0);
+				std::cout << "TRIM_ENABLE" << v << std::endl;
 			} else if (key.compare("RPS_SEED") == 0) {
 				uint32_t v;
 				conf >> v;

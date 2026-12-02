@@ -49,6 +49,7 @@ private:
 public:
 	Ptr<SwitchMmu> m_mmu;
 	static uint32_t rps_seed;
+	static bool trimEnable; // false: drop on admission failure instead of trimming
 
 	static TypeId GetTypeId (void);
 	SwitchNode();

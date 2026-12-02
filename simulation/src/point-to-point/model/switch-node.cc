@@ -20,6 +20,7 @@ namespace ns3 {
 uint64_t g_dcpTrimCount = 0;
 
 uint32_t SwitchNode::rps_seed = 42;
+bool SwitchNode::trimEnable = true;
 TypeId SwitchNode::GetTypeId (void)
 {
   static TypeId tid = TypeId ("ns3::SwitchNode")
@@ -208,8 +209,12 @@ void SwitchNode::SendToDev(Ptr<Packet>p, CustomHeader &ch){
 				m_mmu->UpdateIngressAdmission(inDev, qIndex, p->GetSize());
 				m_mmu->UpdateEgressAdmission(idx, qIndex, p->GetSize());
 			}else{
-				p = headerTrim(ch);
-				qIndex = 0;
+				if (SwitchNode::trimEnable){
+					p = headerTrim(ch);
+					qIndex = 0;
+				}else{
+					return; // drop: no loss signal to the receiver
+				}
 			}
 			if (m_enablePfc)
 				CheckAndSendPfc(inDev, qIndex);
