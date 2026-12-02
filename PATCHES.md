@@ -42,6 +42,26 @@ they do not invent new behavior.
    full-sample distribution: p99=921 µs, p99.9=8.97 ms, max=40.7 ms
    (RTO-bound recovery, ~0.1% of flows need one RTO).
 
+## Post-fix validation: trimming under incast (2026-12-02)
+
+Re-ran the 8:1 line-rate incast sweep (1 MB flows, egress 8-64 KB) on the
+fixed simulator. The trim-retx spiral observed on the broken sim is gone —
+it was entirely a symptom of the retransmission deadlock:
+
+| egress KB | completion | trim_count | goodput | FCT p50 | FCT max |
+|---:|---|---:|---:|---:|---:|
+| 64 | 8/8 | 23,562 | 84.11 Gbps | 783.9 us | 797.9 us |
+| 32 | 8/8 | 19,880 | 84.56 Gbps | 775.4 us | 793.6 us |
+| 16 | 8/8 | 18,781 | 84.74 Gbps | 790.5 us | 791.9 us |
+| 8  | 8/8 | 16,770 | 83.73 Gbps | 785.4 us | 801.5 us |
+
+(broken sim, same workload: ~1.0-1.1 M trims, 3-5 Gbps, FCT 13-18 ms)
+
+FCT is ~1.2x the 8:1 fair-share serialization (mean wire-ideal 95.1 us) —
+near-optimal. Recovery latency (HT-src to retransmitted data): p50 31.7 us
+/ p90 56.8 us / max 108.7 us — multi-RTT, not the ~1 RTT the paper's FPGA
+fast-path targets; the sim remains a lower bound on recovery speed.
+
 ## Deliberately NOT fixed (to keep this DCP)
 
 - **FPGA fast-path is not modeled** (authors' own README: batched
