@@ -342,9 +342,39 @@ int RdmaHw::ReceiveUdp(Ptr<Packet> p, CustomHeader &ch){
 		uint32_t nic_idx = GetNicIdxOfRxQp(rxQp);
 		m_nic[nic_idx].dev->RdmaEnqueueHighPrioQ(newp);
 		m_nic[nic_idx].dev->TriggerTransmit();
-	} else { // out of bitmap: generate HT
+	} else if (ch.udp.seq < rxQp->ReceiverNextExpectedSeq) {
+		// duplicate of already-received data: the original ACK was lost.
+		// Re-ACK the cumulative expected seq so the sender drains its
+		// onfly accounting and completes (IsFinished keys on seq >= pkt_num).
 		qbbHeader seqh;
-		seqh.SetSeq(ch.udp.seq);
+		seqh.SetSeq(rxQp->ReceiverNextExpectedSeq);
+		seqh.SetPG(0);
+		seqh.SetSport(ch.udp.dport);
+		seqh.SetDport(ch.udp.sport);
+		seqh.SetIntHeader(ch.udp.ih);
+		if (ecnbits)
+			seqh.SetCnp();
+
+		Ptr<Packet> newp = Create<Packet>(std::max(60-14-20-(int)seqh.GetSerializedSize(), 0));
+		newp->AddHeader(seqh);
+
+		Ipv4Header head;
+		head.SetDestination(Ipv4Address(ch.sip));
+		head.SetSource(Ipv4Address(ch.dip));
+		head.SetProtocol(0xFC); // ack
+		head.SetTtl(64);
+		head.SetPayloadSize(newp->GetSize());
+
+		newp->AddHeader(head);
+		AddHeader(newp, 0x800);
+		newp->AddPacketTag(OriginPgTag(ch.udp.pg));
+
+		uint32_t nic_idx = GetNicIdxOfRxQp(rxQp);
+		m_nic[nic_idx].dev->RdmaEnqueueHighPrioQ(newp);
+		m_nic[nic_idx].dev->TriggerTransmit();
+	} else { // out of bitmap: generate HT for the first missing packet
+		qbbHeader seqh;
+		seqh.SetSeq(rxQp->ReceiverNextExpectedSeq);
 		seqh.SetPG(0);
 		seqh.SetSport(ch.udp.dport);
 		seqh.SetDport(ch.udp.sport);
@@ -418,11 +448,11 @@ int RdmaHw::ReceiveCnp(Ptr<Packet> p, CustomHeader &ch){
 }
 
 void RdmaHw::SenderTimeout(Ptr<RdmaQueuePair> qp){
-	qp->snd_nxt = 0;
-	qp->m_onfly = 0;
-	while (!qp->m_retransQueue.empty()) {
-		qp->m_retransQueue.pop();
-	}
+	// Requeue exactly the unacked set: with cumulative ACKs and HT-driven
+	// retransmission the outstanding seqs are arbitrary, not a tail
+	// interval, so a count-based [snd_nxt-onfly, snd_nxt) range can miss
+	// middle holes and deadlock the flow.
+	qp->m_retransQueue.insert(qp->m_unacked.begin(), qp->m_unacked.end());
 	qp->m_eventTimeout = Simulator::Schedule(qp->m_rto, &RdmaHw::SenderTimeout, this, qp);
 	
 	qp->m_timeout_count++;
@@ -445,8 +475,10 @@ int RdmaHw::ReceiveAck(Ptr<Packet> p, CustomHeader &ch){
 
 	uint32_t nic_idx = GetNicIdxOfQp(qp);
 	Ptr<QbbNetDevice> dev = m_nic[nic_idx].dev;
-	NS_ASSERT_MSG(qp->m_onfly > 0, "ACK received but no packet on fly");
-	qp->m_onfly -= 1;
+	// ACKs are cumulative: clear every unacked seq below the acked
+	// expected seq; m_onfly mirrors the exact outstanding set.
+	qp->m_unacked.erase(qp->m_unacked.begin(), qp->m_unacked.lower_bound(seq));
+	qp->m_onfly = qp->m_unacked.size();
 	if (qp->IsFinished(seq)){
 		QpComplete(qp);
 	}
@@ -537,10 +569,18 @@ int RdmaHw::ReceiveHT_src(Ptr<Packet> p, CustomHeader &ch) {
 	uint16_t origin_pg = t.GetPG();
 	uint8_t cnp = (ch.ack.flags >> qbbHeader::FLAG_CNP) & 1;
 	Ptr<RdmaQueuePair> qp = GetQp(ch.sip, ch.ack.dport, origin_pg);
-	NS_ASSERT(qp != NULL);
-	qp->m_retransQueue.push(ch.udp.seq);
-	NS_ASSERT_MSG(qp->m_onfly > 0, "HT received but no packet on fly");
-	qp->m_onfly -= 1;
+	if (qp == NULL) {
+		return 0;
+	}
+	uint64_t ht_pkt_num = (qp->m_size + qp->m_mtu - 1) / qp->m_mtu;
+	if (ch.udp.seq >= ht_pkt_num) {
+		return 0;
+	}
+	if (qp->m_unacked.count(ch.udp.seq) == 0) {
+		return 0; // stale HT for an already-acked seq
+	}
+	qp->m_retransQueue.insert(ch.udp.seq);
+	// an HT requests retransmission; it does not change the outstanding set
 
 	if (RdmaHw::m_ResponseHT){
 		if (cnp && m_cc_mode == 1){ // mlx version
@@ -550,6 +590,7 @@ int RdmaHw::ReceiveHT_src(Ptr<Packet> p, CustomHeader &ch) {
 	uint32_t nic_idx = GetNicIdxOfQp(qp);
 	Ptr<QbbNetDevice> dev = m_nic[nic_idx].dev;
 	dev->TriggerTransmit();
+	return 0;
 }
 
 bool RdmaHw::ReceiverCheckSeq(uint32_t &seq, Ptr<RdmaRxQueuePair> q, uint32_t size){
@@ -630,6 +671,25 @@ void RdmaHw::RedistributeQp(){
 	}
 }
 
+void RdmaHw::DumpUnfinishedQps(){
+	for (auto &it : m_qpMap){
+		Ptr<RdmaQueuePair> qp = it.second;
+		if (qp->IsFinished()) continue;
+		uint64_t pkt_num = (qp->m_size + qp->m_mtu - 1) / qp->m_mtu;
+		std::cout << "UNFIN qp=" << qp->m_qpId
+			<< " snd_nxt=" << qp->snd_nxt
+			<< "/" << pkt_num
+			<< " onfly=" << qp->m_onfly
+			<< " unacked=" << qp->m_unacked.size()
+			<< " retxq=" << qp->m_retransQueue.size()
+			<< " rate=" << qp->m_rate.GetBitRate()
+			<< " win=" << qp->GetWin()
+			<< " winbound=" << (qp->IsWinBound()?1:0)
+			<< " to=" << qp->m_timeout_count
+			<< std::endl;
+	}
+}
+
 Ptr<Packet> RdmaHw::GetNxtPacket(Ptr<RdmaQueuePair> qp){
 	uint32_t seq;
 	uint32_t payload_size;
@@ -637,11 +697,12 @@ Ptr<Packet> RdmaHw::GetNxtPacket(Ptr<RdmaQueuePair> qp){
 		seq = qp->snd_nxt;
 		qp->snd_nxt += 1;
 	} else {
-		seq = qp->m_retransQueue.front();
-		qp->m_retransQueue.pop();
+		seq = *qp->m_retransQueue.begin();
+		qp->m_retransQueue.erase(qp->m_retransQueue.begin());
 		qp->m_retx_num++;
 	}
-	qp->m_onfly += 1;
+	qp->m_unacked.insert(seq);
+	qp->m_onfly = qp->m_unacked.size();
 	payload_size = qp->GetSeqPktSize(seq);
 	
 	if (!qp->m_started){

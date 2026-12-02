@@ -11,6 +11,7 @@
 #include <vector>
 #include "ns3/drop-tail-queue.h"
 #include <queue>
+#include <set>
 
 namespace ns3 {
 
@@ -58,7 +59,8 @@ public:
 	uint64_t snd_nxt; // next seq to send, the highest unacked seq
 	uint64_t m_mtu;
 	bool m_finished = false;
-	std::queue<uint32_t> m_retransQueue; // retransmission queue for HT packets
+	std::set<uint32_t> m_retransQueue; // seqs queued for retransmission (dedup)
+	std::set<uint32_t> m_unacked; // seqs sent but not yet cumulatively acked
 	uint16_t m_pg;
 	uint16_t m_ipid;
 	uint32_t m_win; // bound of on-the-fly packets

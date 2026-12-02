@@ -104,7 +104,12 @@ namespace ns3 {
 		for (qIndex = 1; qIndex <= fcount; qIndex++){
 			uint32_t idx = (qIndex + m_rrlast) % fcount;
 			Ptr<RdmaQueuePair> qp = m_qpGrp->Get(idx);
-			if (!paused[qp->m_pg] && qp->CanSend() > 0 && !qp->IsWinBound()){
+			// retransmissions are window-neutral (their seqs are already in
+			// the unacked set), so a full window must not block them —
+			// otherwise a window-full of holes deadlocks: sender cannot
+			// retransmit, receiver cannot ACK.
+			bool retx_pending = !qp->m_retransQueue.empty();
+			if (!paused[qp->m_pg] && qp->CanSend() > 0 && (!qp->IsWinBound() || retx_pending)){
 				if (m_qpGrp->Get(idx)->m_nextAvail.GetTimeStep() > Simulator::Now().GetTimeStep()) //not available now
 					continue;
 				res = idx;
