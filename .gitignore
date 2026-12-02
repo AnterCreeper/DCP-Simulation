@@ -1,4 +1,11 @@
+# build
 simulation/build/
-*.pyc
+simulation/.lock-waf*
 .waf-*-*/
+__pycache__/
+*.pyc
 .vscode/
+
+# experiment outputs (regenerable; keep input configs only)
+simulation/exp/**/*.txt
+!simulation/exp/**/config_*.txt
